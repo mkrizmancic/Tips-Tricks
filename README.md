@@ -12,12 +12,30 @@ IMAGE_NAME=${1:-default_img}
 CONTAINER_NAME=${2:-default_cont}
 
 # Make a symlink for SSH agent's authentication socket.
-# $SSH_AUTH_SOCK sometimes changes in certain systems. If we pass to Docker only the current path,
-# if it changes in the future, the container will not be able to mount the non-existent path, and
-# it will break. That's why we will pass a symlink. The symlink will not change, but the path it
-# is pointing to can, and Docker will still run as expected. On systems where this socket changes,
-# we also need to add this symlink command to .bashrc or a custom Docker start script.
+#   $SSH_AUTH_SOCK sometimes changes in certain systems. If we pass to Docker only the current path,
+#   if it changes in the future, the container will not be able to mount the non-existent path, and
+#   it will break. That's why we will pass a symlink. The symlink will not change, but the path it
+#   is pointing to can, and Docker will still run as expected. On systems where this socket changes,
+#   we also need to add this symlink command to .bashrc or a custom Docker start script.
 ln -sf "$SSH_AUTH_SOCK" ~/.ssh/ssh_auth_sock
+
+# Set up X11 forwarding (for the display)
+#   This setup allows GUI apps to run inside the Docker container and does not require giving xhost
+#   permissions. We first set up paths to X11's security and socket for actual drawing. Then, we
+#   get the host's current security cookie and change the permission that allows different hostnames
+#   between the container and the host. We will later mount the security and drawing pipes so the
+#   container can access them.
+XAUTH=/tmp/.docker.xauth
+XSOCK=/tmp/.X11-unix
+xauth_list=$(xauth nlist :0 | tail -n 1 | sed -e 's/^..../ffff/')
+if [ ! -f $XAUTH ]; then
+    if [ ! -z "$xauth_list" ]; then
+        echo $xauth_list | xauth -f $XAUTH nmerge -
+    else
+        touch $XAUTH
+    fi
+    chmod a+r $XAUTH
+fi
 
 docker run \
   -it \
@@ -30,12 +48,14 @@ docker run \
   # Allow Avahi (mDNS) local autodiscovery in container
   --volume /var/run/avahi-daemon/socket:/var/run/avahi-daemon/socket \
   # Pass USB devices to the container
-  --volume /dev:/dev \                  # mount the whole /dev folder inside the container
+  --volume /dev:/dev \                  # mount the whole /dev folder inside the container,
   --device-cgroup-rule='c 188:* rmw' \  # but only allow (r)ead, (m)ove, (w)rite operations on devices with
   --device-cgroup-rule='c 166:* rmw' \  # major ID 188 (common for ttyUSB) and major ID 166 (common for ttyACM)
   # Allow graphical applications in a container
-  --volume /tmp/.x11-unix:/tmp/.x11-unix \  # pass the X11 server's socket
-  --env DISPLAY=$DISPLAY \                  # set the display in use (the same as current for host)
+  --volume $XSOCK:$XSOCK:rw \    # mount the graphic pipe for screen drawing
+  --volume $XAUTH:$XAUTH:rw \    # mount the security file we created earlier
+  --env "XAUTHORITY=${XAUTH}" \  # tell the container where to look for the security file
+  --env DISPLAY=$DISPLAY \       # set the display in use (the same as current for host)
   # Set full terminal colors
   --env TERM=xterm-256color \
   # Set container name and define image in use
