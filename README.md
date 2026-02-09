@@ -63,6 +63,31 @@ docker run \
   $IMAGE_NAME
 ```
 
+### Convenience start script (for use with the above run script)
+```bash
+#!/bin/bash
+
+CONTAINER_NAME=${1:-default_cont}
+
+# Set up X11 forwarding (display)
+XAUTH=/tmp/.docker.xauth
+xauth_list=$(xauth nlist :0 | tail -n 1 | sed -e 's/^..../ffff/')
+if [ ! -f $XAUTH ]; then
+    if [ ! -z "$xauth_list" ]; then
+        echo $xauth_list | xauth -f $XAUTH nmerge -
+    else
+        touch $XAUTH
+    fi
+    chmod a+r $XAUTH
+fi
+
+# Set up SSH agent forwarding
+ln -sf $SSH_AUTH_SOCK ~/.ssh/ssh_auth_sock
+
+docker start $CONTAINER_NAME
+docker attach $CONTAINER_NAME
+```
+
 ## Logging
 ### Meaning of different logging levels
 
